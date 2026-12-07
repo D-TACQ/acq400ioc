@@ -262,7 +262,7 @@ public:
 		if (f.getfp()){
 			char myline[80];
 			fgets(myline, 80, f.getfp());
-			record->rval = strtol(myline,0,0);
+			record->rval = (epicsInt32)strtoll(myline,0,0);
 			dbg(1, "SimpleSysfsReader::read() ans:%s", myline);
 			return 0;
 		}
