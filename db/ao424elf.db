@@ -20,8 +20,6 @@ record(ai, "${UUT}:${SITE}:AO:SLOW_SET:CH:${cid}:r") {
         field(INP, "@/dev/acq400.${SITE}.knobs/AO_${cid}")
         field(SCAN, "1 second")
         field(DESC, "Readback slow set AO${cid}")
-        field(DRVL, "-2.5")
-        field(DRVH, "+2.4999")
         field(LINR, "LINEAR")
         field(ESLO, "0.076293945e-3")
         field(HOPR, "2.4999")
@@ -39,9 +37,9 @@ record(calcout, "${UUT}:${SITE}:AO:SLOW_SET:CH:${cid}:s") {
         field(CALC, "A!=B")
         field(OOPT, "When Non-zero")
         # If different, grab the read's converted voltage and push to AO
-        field(INPC, "${UUT}:${SITE}:AO:SLOW_SET:CH:${cid}:r.VAL NPP")
+        field(INPC, "${UUT}:${SITE}:AO:SLOW_SET:CH:${cid}.ESLO NPP")
         field(DOPT, "Use OCAL")
-        field(OCAL, "C")
+        field(OCAL, "A*C")
         field(OUT,  "${UUT}:${SITE}:AO:SLOW_SET:CH:${cid}.VAL PP")
 }
 
