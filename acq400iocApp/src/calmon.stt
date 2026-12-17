@@ -1,4 +1,3 @@
-
 // seq calmon "uut=acq1001_064,site=1"
 // seq calmon "uut=acq1001_064,site=2"
 // dbpr acq1001_064:1:ADC_MODE
@@ -21,6 +20,7 @@ int adc_cal_mode; assign adc_cal_mode to "{uut}:{site}:ADC_CAL";
 monitor adc_cal_mode;
 int adc_cal_mode0;
 
+int readback_disable; assign readback_disable to "";
 
 float ext_eslo[33]; 	assign ext_eslo to "{uut}:{site}:AI:CAL:ESLO";
 float ext_eoff[33]; 	assign ext_eoff to "{uut}:{site}:AI:CAL:EOFF";
@@ -51,6 +51,14 @@ int scale;
 int adc_cal_stash;
 
 int verbose;
+int rdis_permanent = 0;
+
+unsigned char all_x[33]; assign all_x to "{uut}:{site}:GAIN:ALL:X"; monitor all_x;         // index from 1
+unsigned char all_x0 = 0;       // monitor change to all_x[0]
+
+int gain_vals[33];		assign gain_vals to {};	/* "${UUT}:${SITE}:GAIN:${CH}" */
+int rdis; assign rdis to "{uut}:{site}:GAIN:RDIS";
+int rdis0;
 
 %{
 #include <stdlib.h>
@@ -85,6 +93,7 @@ ss calmon {
 				site = macValueGet("site");
 			}
 			if (macValueGet("verbose") != 0) verbose = atoi(macValueGet("verbose"));
+			if (macValueGet("rdis") != 0) rdis_permanent = atoi(macValueGet("rdis"));
 			printf("calmon R1000 %s site:%s\n", uut, site);
 
 			pvGet(agg_s1);
@@ -126,6 +135,9 @@ ss calmon {
 				snprintf(pvname, 80, "%s:%s:GAIN_CHANGES", uut, site);
 				pvAssign(gain_changes, pvname);			
 				pvMonitor(gain_changes);
+
+				snprintf(pvname, 80, "%s:%s:GAIN:RDIS", uut, site);
+				pvAssign(readback_disable, pvname);
 			}
 		} state make_change		
 	}
@@ -152,7 +164,7 @@ ss calmon {
 
 				for (ch = 1; ch <= nchan; ++ch){
 					if (has_ch_gains){
-						pvGet(gains[ch]);
+						pvGet(gains[ch], SYNC);
 					}		
 					if (acq400_getChannel(doc, ch, getKey(hi_res_mode, gains[ch]), 
 								&eslo[ch], &eoff[ch], adc_cal_mode==1) == 1){
@@ -164,10 +176,10 @@ ss calmon {
 							eslo[ch] *= scale;
 						}
 						pvPut(eslo[ch]);
-                                                pvPut(eoff[ch]);
-                                                
-                                                ext_eslo[ch] = eslo[ch];
-                                                ext_eoff[ch] = eoff[ch];
+						pvPut(eoff[ch]);
+						
+						ext_eslo[ch] = eslo[ch];
+						ext_eoff[ch] = eoff[ch];
 						if (has_ch_gains && ch == 1){
 							ext_eslo[0] = ext_eoff[0] = 1+gains[1];
 						}						                                                
@@ -180,7 +192,39 @@ ss calmon {
 			}else{
 				printf("make_change: STUB\n");
 			}
+		} state check_success
+	}
+
+	state check_success {
+		entry {
+			if (verbose) printf("check_success\n");
+			if (has_ch_gains){
+				for (ch = 1; ch <= nchan; ++ch){
+					pvGet(gains[ch], SYNC);
+				}
+			}
+		}
+		when(has_ch_gains == 0 || acq400_cal_ll_check_success(*site-'0', gains, nchan) == 0){
+			if (has_ch_gains && rdis_permanent == 0){
+				readback_disable = 0;
+				pvPut(readback_disable);
+			}
+			if (verbose) printf("check_success => wait_change\n");
 		} state wait_change
+
+		when() {
+			if (verbose) printf("check_success => wait_and_retry\n");
+		} state wait_and_retry
+	}
+
+	state wait_and_retry {
+		when(hi_res_mode != hi_res_mode0 || adc_cal_mode != adc_cal_mode0 || gain_changes != gain_changes0){
+			if (verbose) printf("wait_and_retry change detected => wait_abit_more\n");
+		} state wait_abit_more
+
+		when(delay(0.1)){
+			if (verbose) printf("wait_and_retry => check_success\n");
+		} state check_success
 	}
 	
 	state wait_change {
@@ -197,6 +241,12 @@ ss calmon {
 				printf("gain change %d\n", gain_changes);
 				gain_changes0 = gain_changes;
 			}		 			
+		} state wait_abit_more
+	}
+
+	state wait_abit_more {
+		when(delay(0.4)){
+			if (verbose) printf("wait_abit_more delay done\n");
 		} state make_change
 	}
 }
@@ -234,5 +284,64 @@ ss calmon_on_delay {
 		when(0) {
 			
 		} state calmon_on_delay_done
+	}
+}
+
+ss set_all_x {
+	state init {
+		entry {
+			if (verbose) printf("set_all_x::init %s\n", site);
+		}
+		when(delay(1)) {           // let the other sm's kick off..
+
+		} state init2
+	}
+	state init2 {
+		entry {
+			if (verbose) printf("set_all_x::init2 %s\n", site);
+			pvGet(has_ch_gains);
+		}
+		when(has_ch_gains == 1){
+			int ch;
+			for (ch = 1; ch <= nchan; ++ch){
+				snprintf(pvname, 80, "%s:%s:GAIN:%02d", uut, site, ch);
+				pvAssign(gain_vals[ch], pvname);
+				//pvGet(gains[ch]);
+			}
+		} state wait_all_x
+	}
+
+	state wait_all_x {
+		entry {
+			if (verbose) printf("set_all_x::wait_all_x %s\n", site);
+		}
+		when (all_x && all_x[0] != all_x0){
+			all_x0 = all_x[0];
+		} state wait_all_x_action
+	}
+
+	state wait_all_x_action {
+		entry {
+			if (verbose) printf("set_all_x::wait_all_x_action %s seq %d\n", site, all_x[0]);
+			// set them all
+		}
+		when() {
+			int ch;
+
+			pvGet(rdis);
+			rdis0 = rdis;
+			if (rdis != 1){
+				rdis = 1; pvPut(rdis, SYNC);
+			}
+			for (ch = 1; ch <= nchan; ++ch){
+				if (verbose) printf("ch:%d=%d ", ch, all_x[ch]);
+				gain_vals[ch] = all_x[ch];
+				pvPut(gain_vals[ch], SYNC);
+			}
+			if (verbose) printf("\n");
+			if (rdis != rdis0){
+				rdis = rdis0; pvPut(rdis);
+			}
+		} state wait_all_x
 	}
 }
